@@ -32,8 +32,8 @@ func LogUserAction(action string, userID int) {
 func SendNotification(userID int, message string) {
 	// Имитация отправки уведомления
 	notification := map[string]interface{}{
-		"user_id":  userID,
-		"message":  message,
+		"user_id":   userID,
+		"message":   message,
 		"timestamp": time.Now(),
 	}
 
@@ -50,8 +50,8 @@ func SendNotification(userID int, message string) {
 func HandleError(err error, context string) {
 	if err != nil {
 		errorLog := map[string]interface{}{
-			"error":    err.Error(),
-			"context":  context,
+			"error":     err.Error(),
+			"context":   context,
 			"timestamp": time.Now(),
 		}
 
@@ -81,4 +81,3 @@ func LogError(err error, context string) {
 func LogWarning(message string) {
 	log.Printf("WARNING: %s [%s]", message, time.Now().Format(time.RFC3339))
 }
-

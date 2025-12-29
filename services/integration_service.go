@@ -93,4 +93,3 @@ func (s *IntegrationService) GetFromS3(key string) ([]byte, error) {
 
 	return data, nil
 }
-

@@ -67,7 +67,7 @@ func MetricsMiddleware(next http.Handler) http.Handler {
 		// Фиксируем метрики
 		duration := time.Since(start).Seconds()
 		statusCode := strconv.Itoa(rw.statusCode)
-		
+
 		TotalRequests.WithLabelValues(r.Method, r.URL.Path, statusCode).Inc()
 		RequestDuration.WithLabelValues(r.Method, r.URL.Path).Observe(duration)
 
@@ -101,4 +101,3 @@ func (rw *responseWriter) Write(b []byte) (int, error) {
 func MetricsHandler() http.Handler {
 	return promhttp.Handler()
 }
-

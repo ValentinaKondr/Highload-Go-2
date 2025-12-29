@@ -1,8 +1,8 @@
 package utils
 
 import (
-	"net/http"
 	"golang.org/x/time/rate"
+	"net/http"
 )
 
 type RateLimiter struct {
@@ -30,4 +30,3 @@ func RateLimitMiddleware(limiter *RateLimiter) func(http.Handler) http.Handler {
 		})
 	}
 }
-

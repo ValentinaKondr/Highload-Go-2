@@ -48,7 +48,7 @@ func main() {
 
 	// API маршруты
 	api := r.PathPrefix("/api").Subrouter()
-	
+
 	// User routes
 	api.HandleFunc("/users", userHandler.GetAllUsers).Methods("GET")
 	api.HandleFunc("/users/{id:[0-9]+}", userHandler.GetUser).Methods("GET")
@@ -92,11 +92,11 @@ func main() {
 		// Увеличиваем лимиты для высокой нагрузки
 		MaxHeaderBytes: 1 << 20, // 1MB
 	}
-	
+
 	log.Printf("Server starting on port %s", port)
 	log.Printf("Metrics available at http://localhost:%s/metrics", port)
 	log.Printf("Health check at http://localhost:%s/health", port)
-	
+
 	if err := server.ListenAndServe(); err != nil {
 		log.Fatal(err)
 	}
@@ -109,4 +109,3 @@ func getEnv(key, defaultValue string) string {
 	}
 	return defaultValue
 }
-

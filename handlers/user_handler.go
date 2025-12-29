@@ -25,10 +25,10 @@ func NewUserHandler(userService *services.UserService, integrationService *servi
 
 func (h *UserHandler) GetAllUsers(w http.ResponseWriter, r *http.Request) {
 	users := h.userService.GetAll()
-	
+
 	// Оптимизация: устанавливаем заголовки один раз
 	w.Header().Set("Content-Type", "application/json")
-	
+
 	// Оптимизация: используем прямой вызов Encode без дополнительных проверок
 	if err := json.NewEncoder(w).Encode(users); err != nil {
 		// Ошибка кодирования - логируем асинхронно
@@ -168,4 +168,3 @@ func (h *UserHandler) DeleteUser(w http.ResponseWriter, r *http.Request) {
 
 	w.WriteHeader(http.StatusNoContent)
 }
-

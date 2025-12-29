@@ -2,13 +2,13 @@ package services
 
 import (
 	"errors"
-	"sync"
 	"go-microservice/models"
+	"sync"
 )
 
 type UserService struct {
-	users map[int]*models.User
-	mu    sync.RWMutex
+	users  map[int]*models.User
+	mu     sync.RWMutex
 	nextID int
 }
 
@@ -49,7 +49,7 @@ func (s *UserService) Create(user models.User) *models.User {
 
 	user.ID = s.nextID
 	s.nextID++
-	
+
 	// Создаем копию для хранения
 	userCopy := user
 	s.users[user.ID] = &userCopy
@@ -84,4 +84,3 @@ func (s *UserService) Delete(id int) error {
 	delete(s.users, id)
 	return nil
 }
-
