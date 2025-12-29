@@ -28,10 +28,12 @@ type Logger struct {
 }
 
 var (
-	global *Logger
 	once   sync.Once
+	global *Logger
 )
 
+// InitLogger initializes the global logger once.
+// Safe to call multiple times from different goroutines.
 func InitLogger() *Logger {
 	once.Do(func() {
 		global = NewLogger(os.Stdout)
@@ -40,16 +42,12 @@ func InitLogger() *Logger {
 }
 
 func NewLogger(w io.Writer) *Logger {
-	return &Logger{
-		l: log.New(w, "", 0),
-	}
+	return &Logger{l: log.New(w, "", 0)}
 }
 
+// L returns the global logger (always initialized via sync.Once).
 func GetLogger() *Logger {
-	if global == nil {
-		return InitLogger()
-	}
-	return global
+	return InitLogger()
 }
 
 func (lg *Logger) Info(msg string, fields ...Field)  { lg.log(InfoLevel, msg, fields...) }
@@ -62,7 +60,6 @@ func (lg *Logger) log(level Level, msg string, fields ...Field) {
 
 	ts := time.Now().Format(time.RFC3339Nano)
 
-	// key=value ... formatting (no JSON to keep it lightweight)
 	line := fmt.Sprintf("%s %s %s", ts, level, msg)
 	for _, f := range fields {
 		line += fmt.Sprintf(" %s=%v", f.Key, f.Value)
@@ -71,16 +68,28 @@ func (lg *Logger) log(level Level, msg string, fields ...Field) {
 	lg.l.Println(line)
 }
 
-// Backward-compatible helpers (so you can refactor call sites gradually)
+// ---- Backward-compatible helpers ----
 
 func LogUserAction(action string, userID int) {
-	GetLogger().Info("user_action", Field{Key: "action", Value: action}, Field{Key: "user_id", Value: userID})
+	GetLogger().Info(
+		"user_action",
+		Field{Key: "action", Value: action},
+		Field{Key: "user_id", Value: userID},
+	)
 }
 
 func HandleError(err error, context string) {
-	GetLogger().Error("error", Field{Key: "context", Value: context}, Field{Key: "err", Value: err})
+	GetLogger().Error(
+		"error",
+		Field{Key: "context", Value: context},
+		Field{Key: "err", Value: err},
+	)
 }
 
 func SendNotification(userID int, message string) {
-	GetLogger().Info("notification", Field{Key: "user_id", Value: userID}, Field{Key: "message", Value: message})
+	GetLogger().Info(
+		"notification",
+		Field{Key: "user_id", Value: userID},
+		Field{Key: "message", Value: message},
+	)
 }
