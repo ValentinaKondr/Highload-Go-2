@@ -1,111 +1,95 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/gorilla/mux"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
+
 	"go-microservice/handlers"
 	"go-microservice/metrics"
 	"go-microservice/services"
 	"go-microservice/utils"
-
-	"golang.org/x/time/rate"
 )
 
 func main() {
+	cfg := LoadConfig()
+
+	router := mux.NewRouter()
+	router.Use(metrics.MetricsMiddleware)
+
+	rateLimiter := utils.NewRateLimiter(cfg.RateRPS, cfg.RateBurst)
+	router.Use(rateLimiter.Middleware)
+
 	userService := services.NewUserService()
 
-	var integrationService *services.IntegrationService
-	minioEndpoint := getEnv("MINIO_ENDPOINT", "localhost:9000")
-	minioAccessKey := getEnv("MINIO_ACCESS_KEY", "minioadmin")
-	minioSecretKey := getEnv("MINIO_SECRET_KEY", "minioadmin")
-	minioBucket := getEnv("MINIO_BUCKET", "users")
-	minioUseSSL := getEnv("MINIO_USE_SSL", "false") == "true"
-
-	var err error
-	integrationService, err = services.NewIntegrationService(
-		minioEndpoint,
-		minioAccessKey,
-		minioSecretKey,
-		minioBucket,
-		minioUseSSL,
+	integrationService, err := services.NewIntegrationService(
+		cfg.S3Endpoint,
+		cfg.S3AccessKey,
+		cfg.S3SecretKey,
+		cfg.S3Bucket,
+		cfg.S3UseSSL,
 	)
 	if err != nil {
-		log.Printf("Warning: Failed to initialize MinIO integration service: %v", err)
-		log.Println("Service will continue without S3 integration")
+		log.Printf(
+			"Warning: Failed to initialize MinIO integration service: %v\nService will continue without S3 integration",
+			err,
+		)
 		integrationService = nil
 	}
 
-	// Инициализация обработчиков
 	userHandler := handlers.NewUserHandler(userService, integrationService)
-	integrationHandler := handlers.NewIntegrationHandler(integrationService)
+	api := router.PathPrefix("/api").Subrouter()
+	api.HandleFunc("/users", userHandler.GetAllUsers).Methods(http.MethodGet)
+	api.HandleFunc("/users/{id}", userHandler.GetUser).Methods(http.MethodGet)
+	api.HandleFunc("/users", userHandler.CreateUser).Methods(http.MethodPost)
+	api.HandleFunc("/users/{id}", userHandler.UpdateUser).Methods(http.MethodPut)
+	api.HandleFunc("/users/{id}", userHandler.DeleteUser).Methods(http.MethodDelete)
 
-	// Настройка роутера
-	r := mux.NewRouter()
+	router.Handle("/metrics", promhttp.Handler())
+	router.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte(`{"status":"ok"}`))
+	})
 
-	// API маршруты
-	api := r.PathPrefix("/api").Subrouter()
-
-	// User routes
-	api.HandleFunc("/users", userHandler.GetAllUsers).Methods("GET")
-	api.HandleFunc("/users/{id:[0-9]+}", userHandler.GetUser).Methods("GET")
-	api.HandleFunc("/users", userHandler.CreateUser).Methods("POST")
-	api.HandleFunc("/users/{id:[0-9]+}", userHandler.UpdateUser).Methods("PUT")
-	api.HandleFunc("/users/{id:[0-9]+}", userHandler.DeleteUser).Methods("DELETE")
-
-	// Integration routes
-	if integrationService != nil {
-		api.HandleFunc("/integration/s3/{key:.*}", integrationHandler.GetFromS3).Methods("GET")
-	}
-
-	// Health check
-	r.HandleFunc("/health", integrationHandler.HealthCheck).Methods("GET")
-
-	// Metrics endpoint
-	r.Handle("/metrics", metrics.MetricsHandler()).Methods("GET")
-
-	// Применение middleware
-	// Rate limiter: 1000 req/s с burst 100000 для стабильной работы под нагрузкой
-	// Burst значительно увеличен для обработки пиковых нагрузок теста wrk -c500
-	// При тесте с 12 потоками и 500 соединениями wrk генерирует ~6500 req/s
-	// Большой burst позволяет обработать начальный всплеск запросов без блокировки,
-	// после чего скорость стабилизируется на уровне ~1000 req/s
-	rateLimiter := utils.NewRateLimiter(rate.Limit(1000), 100000)
-	rateLimitMiddleware := utils.RateLimitMiddleware(rateLimiter)
-
-	// Обертка для применения middleware ко всем маршрутам
-	var handler http.Handler = r
-	handler = rateLimitMiddleware(handler)
-	handler = metrics.MetricsMiddleware(handler)
-
-	// Настройка HTTP сервера для высокой производительности
-	port := getEnv("PORT", "8080")
 	server := &http.Server{
-		Addr:         ":" + port,
-		Handler:      handler,
-		ReadTimeout:  15 * time.Second,
-		WriteTimeout: 15 * time.Second,
-		IdleTimeout:  60 * time.Second,
-		// Увеличиваем лимиты для высокой нагрузки
-		MaxHeaderBytes: 1 << 20, // 1MB
+		Addr:         ":" + cfg.Port,
+		Handler:      router,
+		ReadTimeout:  5 * time.Second,
+		WriteTimeout: 10 * time.Second,
+		IdleTimeout:  120 * time.Second,
 	}
 
-	log.Printf("Server starting on port %s", port)
-	log.Printf("Metrics available at http://localhost:%s/metrics", port)
-	log.Printf("Health check at http://localhost:%s/health", port)
+	// Shutdown
+	go func() {
+		log.Printf("Server starting on port %s\n", cfg.Port)
+		log.Printf("Metrics available at http://localhost:%s/metrics\n", cfg.Port)
+		log.Printf("Health check at http://localhost:%s/health\n", cfg.Port)
 
-	if err := server.ListenAndServe(); err != nil {
-		log.Fatal(err)
-	}
-}
+		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Fatalf("HTTP server error: %v", err)
+		}
+	}()
 
-// getEnv получает значение переменной окружения или возвращает значение по умолчанию
-func getEnv(key, defaultValue string) string {
-	if value := os.Getenv(key); value != "" {
-		return value
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+	<-quit
+
+	log.Println("Shutting down server...")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	if err := server.Shutdown(ctx); err != nil {
+		log.Printf("Server forced to shutdown: %v", err)
 	}
-	return defaultValue
+
+	log.Println("Server exited properly")
 }

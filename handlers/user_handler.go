@@ -2,10 +2,12 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 
 	"github.com/gorilla/mux"
+
 	"go-microservice/models"
 	"go-microservice/services"
 	"go-microservice/utils"
@@ -25,23 +27,12 @@ func NewUserHandler(userService *services.UserService, integrationService *servi
 
 func (h *UserHandler) GetAllUsers(w http.ResponseWriter, r *http.Request) {
 	users := h.userService.GetAll()
-
-	// Оптимизация: устанавливаем заголовки один раз
-	w.Header().Set("Content-Type", "application/json")
-
-	// Оптимизация: используем прямой вызов Encode без дополнительных проверок
-	if err := json.NewEncoder(w).Encode(users); err != nil {
-		// Ошибка кодирования - логируем асинхронно
-		go utils.HandleError(err, "GetAllUsers: encoding response")
-		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
-		return
-	}
+	writeJSON(w, http.StatusOK, users)
 }
 
-// GetUser обрабатывает GET /api/users/{id}
+// GetUser handles GET /api/users/{id}
 func (h *UserHandler) GetUser(w http.ResponseWriter, r *http.Request) {
-	vars := mux.Vars(r)
-	id, err := strconv.Atoi(vars["id"])
+	id, err := parseUserID(r)
 	if err != nil {
 		http.Error(w, "Invalid user ID", http.StatusBadRequest)
 		return
@@ -53,103 +44,64 @@ func (h *UserHandler) GetUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(user); err != nil {
-		utils.HandleError(err, "GetUser: encoding response")
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
+	writeJSON(w, http.StatusOK, user)
 }
 
-// CreateUser обрабатывает POST /api/users
+// CreateUser handles POST /api/users
 func (h *UserHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
-	var user models.User
-	if err := json.NewDecoder(r.Body).Decode(&user); err != nil {
+	user, err := decodeUser(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := validateUser(user); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 
-	// Валидация
-	if user.Name == "" || user.Email == "" {
-		http.Error(w, "Name and Email are required", http.StatusBadRequest)
-		return
-	}
+	saved := h.userService.Create(user)
 
-	// Сохранение пользователя
-	savedUser := h.userService.Create(user)
+	go utils.LogUserAction("CREATE", saved.ID)
+	go utils.SendNotification(saved.ID, "User created successfully")
+	h.saveUserToS3(saved)
 
-	// Асинхронное логирование
-	go utils.LogUserAction("CREATE", savedUser.ID)
-
-	// Асинхронная отправка уведомления
-	go utils.SendNotification(savedUser.ID, "User created successfully")
-
-	// Асинхронное сохранение в S3
-	if h.integrationService != nil {
-		key := "users/" + strconv.Itoa(savedUser.ID) + ".json"
-		h.integrationService.SaveToS3(key, savedUser)
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusCreated)
-	if err := json.NewEncoder(w).Encode(savedUser); err != nil {
-		utils.HandleError(err, "CreateUser: encoding response")
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
+	writeJSON(w, http.StatusCreated, saved)
 }
 
-// UpdateUser обрабатывает PUT /api/users/{id}
+// UpdateUser handles PUT /api/users/{id}
 func (h *UserHandler) UpdateUser(w http.ResponseWriter, r *http.Request) {
-	vars := mux.Vars(r)
-	id, err := strconv.Atoi(vars["id"])
+	id, err := parseUserID(r)
 	if err != nil {
 		http.Error(w, "Invalid user ID", http.StatusBadRequest)
 		return
 	}
 
-	var user models.User
-	if err := json.NewDecoder(r.Body).Decode(&user); err != nil {
+	user, err := decodeUser(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := validateUser(user); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 
-	// Валидация
-	if user.Name == "" || user.Email == "" {
-		http.Error(w, "Name and Email are required", http.StatusBadRequest)
-		return
-	}
-
-	updatedUser, err := h.userService.Update(id, user)
+	updated, err := h.userService.Update(id, user)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
 
-	// Асинхронное логирование
-	go utils.LogUserAction("UPDATE", updatedUser.ID)
+	go utils.LogUserAction("UPDATE", updated.ID)
+	go utils.SendNotification(updated.ID, "User updated successfully")
+	h.saveUserToS3(updated)
 
-	// Асинхронная отправка уведомления
-	go utils.SendNotification(updatedUser.ID, "User updated successfully")
-
-	// Асинхронное сохранение в S3
-	if h.integrationService != nil {
-		key := "users/" + strconv.Itoa(updatedUser.ID) + ".json"
-		h.integrationService.SaveToS3(key, updatedUser)
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(updatedUser); err != nil {
-		utils.HandleError(err, "UpdateUser: encoding response")
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
+	writeJSON(w, http.StatusOK, updated)
 }
 
-// DeleteUser обрабатывает DELETE /api/users/{id}
+// DeleteUser handles DELETE /api/users/{id}
 func (h *UserHandler) DeleteUser(w http.ResponseWriter, r *http.Request) {
-	vars := mux.Vars(r)
-	id, err := strconv.Atoi(vars["id"])
+	id, err := parseUserID(r)
 	if err != nil {
 		http.Error(w, "Invalid user ID", http.StatusBadRequest)
 		return
@@ -160,11 +112,50 @@ func (h *UserHandler) DeleteUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Асинхронное логирование
 	go utils.LogUserAction("DELETE", id)
-
-	// Асинхронная отправка уведомления
 	go utils.SendNotification(id, "User deleted successfully")
 
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func parseUserID(r *http.Request) (int, error) {
+	raw := mux.Vars(r)["id"]
+	if raw == "" {
+		return 0, errors.New("missing id")
+	}
+	return strconv.Atoi(raw)
+}
+
+func decodeUser(r *http.Request) (models.User, error) {
+	var u models.User
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&u); err != nil {
+		return models.User{}, err
+	}
+	return u, nil
+}
+
+func validateUser(u models.User) error {
+	if u.Name == "" || u.Email == "" {
+		return errors.New("Name and Email are required")
+	}
+	return nil
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		utils.HandleError(err, "writeJSON: encoding response")
+	}
+}
+
+func (h *UserHandler) saveUserToS3(u *models.User) {
+	if h.integrationService == nil {
+		return
+	}
+	key := "users/" + strconv.Itoa(u.ID) + ".json"
+	h.integrationService.SaveToS3(key, u)
 }

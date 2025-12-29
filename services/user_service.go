@@ -30,7 +30,6 @@ func (s *UserService) GetAll() []models.User {
 	return users
 }
 
-// GetByID возвращает пользователя по ID
 func (s *UserService) GetByID(id int) (*models.User, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -42,7 +41,6 @@ func (s *UserService) GetByID(id int) (*models.User, error) {
 	return user, nil
 }
 
-// Create создает нового пользователя
 func (s *UserService) Create(user models.User) *models.User {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -57,7 +55,6 @@ func (s *UserService) Create(user models.User) *models.User {
 	return &userCopy
 }
 
-// Update обновляет данные пользователя
 func (s *UserService) Update(id int, user models.User) (*models.User, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -72,7 +69,6 @@ func (s *UserService) Update(id int, user models.User) (*models.User, error) {
 	return existingUser, nil
 }
 
-// Delete удаляет пользователя
 func (s *UserService) Delete(id int) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

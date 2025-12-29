@@ -4,9 +4,10 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"github.com/gorilla/mux"
 	"go-microservice/services"
 	"go-microservice/utils"
+
+	"github.com/gorilla/mux"
 )
 
 type IntegrationHandler struct {

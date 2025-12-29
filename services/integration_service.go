@@ -8,9 +8,10 @@ import (
 	"io"
 	"time"
 
+	"go-microservice/utils"
+
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
-	"go-microservice/utils"
 )
 
 type IntegrationService struct {
@@ -44,7 +45,10 @@ func NewIntegrationService(endpoint, accessKey, secretKey, bucketName string, us
 		if err != nil {
 			return nil, fmt.Errorf("failed to create bucket: %w", err)
 		}
-		utils.LogInfo(fmt.Sprintf("Bucket '%s' created successfully", bucketName))
+		utils.GetLogger().Info(
+			"bucket_created",
+			utils.Field{Key: "bucket", Value: bucketName},
+		)
 	}
 
 	return service, nil
@@ -71,7 +75,11 @@ func (s *IntegrationService) SaveToS3(key string, data interface{}) {
 			return
 		}
 
-		utils.LogInfo(fmt.Sprintf("Data saved to S3: %s/%s", s.bucketName, key))
+		utils.GetLogger().Info(
+			"s3_object_saved",
+			utils.Field{Key: "bucket", Value: s.bucketName},
+			utils.Field{Key: "key", Value: key},
+		)
 	}()
 }
 

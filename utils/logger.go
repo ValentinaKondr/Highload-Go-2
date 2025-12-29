@@ -1,83 +1,86 @@
 package utils
 
 import (
-	"encoding/json"
+	"fmt"
+	"io"
 	"log"
+	"os"
+	"sync"
 	"time"
 )
 
-type AuditLog struct {
-	Action    string    `json:"action"`
-	UserID    int       `json:"user_id"`
-	Timestamp time.Time `json:"timestamp"`
+type Level string
+
+const (
+	InfoLevel  Level = "INFO"
+	WarnLevel  Level = "WARN"
+	ErrorLevel Level = "ERROR"
+)
+
+type Field struct {
+	Key   string
+	Value any
 }
+
+type Logger struct {
+	mu sync.Mutex
+	l  *log.Logger
+}
+
+var (
+	global *Logger
+	once   sync.Once
+)
+
+func InitLogger() *Logger {
+	once.Do(func() {
+		global = NewLogger(os.Stdout)
+	})
+	return global
+}
+
+func NewLogger(w io.Writer) *Logger {
+	return &Logger{
+		l: log.New(w, "", 0),
+	}
+}
+
+func GetLogger() *Logger {
+	if global == nil {
+		return InitLogger()
+	}
+	return global
+}
+
+func (lg *Logger) Info(msg string, fields ...Field)  { lg.log(InfoLevel, msg, fields...) }
+func (lg *Logger) Warn(msg string, fields ...Field)  { lg.log(WarnLevel, msg, fields...) }
+func (lg *Logger) Error(msg string, fields ...Field) { lg.log(ErrorLevel, msg, fields...) }
+
+func (lg *Logger) log(level Level, msg string, fields ...Field) {
+	lg.mu.Lock()
+	defer lg.mu.Unlock()
+
+	ts := time.Now().Format(time.RFC3339Nano)
+
+	// key=value ... formatting (no JSON to keep it lightweight)
+	line := fmt.Sprintf("%s %s %s", ts, level, msg)
+	for _, f := range fields {
+		line += fmt.Sprintf(" %s=%v", f.Key, f.Value)
+	}
+
+	lg.l.Println(line)
+}
+
+// Backward-compatible helpers (so you can refactor call sites gradually)
 
 func LogUserAction(action string, userID int) {
-	logEntry := AuditLog{
-		Action:    action,
-		UserID:    userID,
-		Timestamp: time.Now(),
-	}
-
-	logData, err := json.Marshal(logEntry)
-	if err != nil {
-		log.Printf("Error marshaling audit log: %v", err)
-		return
-	}
-
-	log.Printf("AUDIT: %s", string(logData))
+	GetLogger().Info("user_action", Field{Key: "action", Value: action}, Field{Key: "user_id", Value: userID})
 }
 
-// SendNotification отправляет уведомление асинхронно
-func SendNotification(userID int, message string) {
-	// Имитация отправки уведомления
-	notification := map[string]interface{}{
-		"user_id":   userID,
-		"message":   message,
-		"timestamp": time.Now(),
-	}
-
-	notificationData, err := json.Marshal(notification)
-	if err != nil {
-		log.Printf("Error marshaling notification: %v", err)
-		return
-	}
-
-	log.Printf("NOTIFICATION: %s", string(notificationData))
-}
-
-// HandleError обрабатывает ошибки асинхронно
 func HandleError(err error, context string) {
-	if err != nil {
-		errorLog := map[string]interface{}{
-			"error":     err.Error(),
-			"context":   context,
-			"timestamp": time.Now(),
-		}
-
-		errorData, marshalErr := json.Marshal(errorLog)
-		if marshalErr != nil {
-			log.Printf("Error marshaling error log: %v", marshalErr)
-			return
-		}
-
-		log.Printf("ERROR: %s", string(errorData))
-	}
+	GetLogger().Error("error", Field{Key: "context", Value: context}, Field{Key: "err", Value: err})
 }
 
-// LogInfo логирует информационное сообщение
-func LogInfo(message string) {
-	log.Printf("INFO: %s [%s]", message, time.Now().Format(time.RFC3339))
-}
-
-// LogError логирует ошибку с контекстом
-func LogError(err error, context string) {
-	if err != nil {
-		log.Printf("ERROR [%s]: %v - %s", context, err, time.Now().Format(time.RFC3339))
-	}
-}
-
-// LogWarning логирует предупреждение
-func LogWarning(message string) {
-	log.Printf("WARNING: %s [%s]", message, time.Now().Format(time.RFC3339))
+func SendNotification(userID int, message string) {
+	GetLogger().Info("notification", Field{Key: "user_id", Value: userID}, Field{Key: "message", Value: message})
 }

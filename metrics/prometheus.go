@@ -2,102 +2,55 @@ package metrics
 
 import (
 	"net/http"
-	"strconv"
-	"time"
 
+	"github.com/gorilla/mux"
 	"github.com/prometheus/client_golang/prometheus"
-	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
 var (
-	TotalRequests = prometheus.NewCounterVec(
+	RequestsTotal = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
 			Name: "http_requests_total",
 			Help: "Total number of HTTP requests",
 		},
-		[]string{"method", "endpoint", "status"},
+		[]string{"method", "endpoint"},
 	)
 
 	RequestDuration = prometheus.NewHistogramVec(
 		prometheus.HistogramOpts{
 			Name:    "http_request_duration_seconds",
-			Help:    "Request duration in seconds",
+			Help:    "HTTP request latency",
 			Buckets: prometheus.DefBuckets,
 		},
 		[]string{"method", "endpoint"},
 	)
 
-	// ActiveRequests - счетчик активных запросов
-	ActiveRequests = prometheus.NewGauge(
-		prometheus.GaugeOpts{
-			Name: "http_active_requests",
-			Help: "Number of active HTTP requests",
-		},
-	)
-
-	// ErrorsTotal - счетчик ошибок
 	ErrorsTotal = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
-			Name: "http_errors_total",
-			Help: "Total number of HTTP errors",
+			Name: "http_request_errors_total",
+			Help: "Total number of HTTP error responses",
 		},
-		[]string{"method", "endpoint", "error_type"},
+		[]string{"method", "endpoint", "status"},
 	)
 )
 
 func init() {
-	prometheus.MustRegister(TotalRequests)
-	prometheus.MustRegister(RequestDuration)
-	prometheus.MustRegister(ActiveRequests)
-	prometheus.MustRegister(ErrorsTotal)
+	prometheus.MustRegister(
+		RequestsTotal,
+		RequestDuration,
+		ErrorsTotal,
+	)
 }
 
-// MetricsMiddleware создает middleware для сбора метрик
-func MetricsMiddleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		start := time.Now()
-		ActiveRequests.Inc()
-		defer ActiveRequests.Dec()
-
-		// Обертка для ResponseWriter для отслеживания статуса
-		rw := &responseWriter{ResponseWriter: w, statusCode: http.StatusOK}
-
-		next.ServeHTTP(rw, r)
-
-		// Фиксируем метрики
-		duration := time.Since(start).Seconds()
-		statusCode := strconv.Itoa(rw.statusCode)
-
-		TotalRequests.WithLabelValues(r.Method, r.URL.Path, statusCode).Inc()
-		RequestDuration.WithLabelValues(r.Method, r.URL.Path).Observe(duration)
-
-		// Если статус код указывает на ошибку, увеличиваем счетчик ошибок
-		if rw.statusCode >= 400 {
-			ErrorsTotal.WithLabelValues(r.Method, r.URL.Path, statusCode).Inc()
-		}
-	})
-}
-
-// responseWriter обертка для http.ResponseWriter для отслеживания статус кода
-type responseWriter struct {
-	http.ResponseWriter
-	statusCode int
-}
-
-func (rw *responseWriter) WriteHeader(code int) {
-	rw.statusCode = code
-	rw.ResponseWriter.WriteHeader(code)
-}
-
-func (rw *responseWriter) Write(b []byte) (int, error) {
-	// Если WriteHeader не был вызван, статус код по умолчанию 200
-	if rw.statusCode == 0 {
-		rw.statusCode = http.StatusOK
+func routeTemplate(r *http.Request) string {
+	route := mux.CurrentRoute(r)
+	if route == nil {
+		return r.URL.Path
 	}
-	return rw.ResponseWriter.Write(b)
-}
 
-// MetricsHandler возвращает обработчик для endpoint /metrics
-func MetricsHandler() http.Handler {
-	return promhttp.Handler()
+	tpl, err := route.GetPathTemplate()
+	if err != nil {
+		return r.URL.Path
+	}
+	return tpl
 }
